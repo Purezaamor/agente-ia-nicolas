@@ -5,10 +5,17 @@ from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 
+INDEX_DIR = "faiss_index"
+_cached_vectorstore = None
+
 def create_vector_store():
-    embeddings = OpenAIEmbeddings(model="text-embedding-3-small", chunk_size=40)
-    splitter = RecursiveCharacterTextSplitter(chunk_size=1500, chunk_overlap=100)
+    global _cached_vectorstore
+    embeddings = OpenAIEmbeddings(model="text-embedding-3-small", chunk_size=30)
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1800, chunk_overlap=100)
     vectorstore = None
+
+    if not os.path.exists("documentos"):
+        return None
 
     for root, _, files in os.walk("documentos"):
         for file in sorted(files):
@@ -24,8 +31,7 @@ def create_vector_store():
             del texto
             gc.collect()
 
-            # Procesar de a 40 fragmentos por vez para no superar los 512 MB de RAM en Render
-            batch_size = 40
+            batch_size = 30
             for i in range(0, len(chunks), batch_size):
                 batch_chunks = chunks[i:i + batch_size]
                 docs = [Document(page_content=c, metadata={"source": file}) for c in batch_chunks]
@@ -42,5 +48,22 @@ def create_vector_store():
             gc.collect()
 
     if vectorstore:
-        vectorstore.save_local("faiss_index")
+        vectorstore.save_local(INDEX_DIR)
+        _cached_vectorstore = vectorstore
     return vectorstore
+
+def get_vector_store():
+    global _cached_vectorstore
+    if _cached_vectorstore is not None:
+        return _cached_vectorstore
+
+    embeddings = OpenAIEmbeddings(model="text-embedding-3-small", chunk_size=30)
+    if os.path.exists(os.path.join(INDEX_DIR, "index.faiss")):
+        _cached_vectorstore = FAISS.load_local(
+            INDEX_DIR,
+            embeddings,
+            allow_dangerous_deserialization=True
+        )
+        return _cached_vectorstore
+
+    return create_vector_store()
